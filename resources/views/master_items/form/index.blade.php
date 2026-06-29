@@ -16,6 +16,7 @@
                 @endif
 
                 <div class="card-body">
+                    <x-alert />
                     @include('master_items.form.form')
                 </div>
             </div>

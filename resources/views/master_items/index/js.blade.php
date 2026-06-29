@@ -3,74 +3,65 @@
 <script src="https://cdn.datatables.net/1.12.1/js/dataTables.bootstrap5.min.js"></script>
 
 <script>
-    var start_date = '';
-    var end_date = '';
-    var data_per_fetch = 500;
-    var data_fetched = 0;
+    // Server-side processing: server hanya mengirim 1 halaman data sesuai
+    // paginasi/filter, sehingga tetap ringan untuk jutaan baris (scalable).
+    $(document).ready(function () {
+        function currentFilters() {
+            return {
+                kode: $('#filter-kode').val(),
+                nama: $('#filter-nama').val(),
+                hargamin: $('#filter-harga-min').val(),
+                hargamax: $('#filter-harga-max').val(),
+                // multi-select -> array kategori (boleh kosong)
+                kategori: $('#filter-kategori').val() || []
+            };
+        }
 
-    $(document).ready(function() {
-        $('#table').DataTable({
+        var table = $('#table').DataTable({
+            processing: true,
+            serverSide: true,
             searching: false,
             order: [[0, 'desc']],
-        });
-        getData()
-    });
-
-    $('.btn-get-data').click(function() {
-        getData()
-    })
-
-    function getData(){
-        
-        $('#loading-filter').show();
-        var dataTableObj = $('#table').DataTable();
-        var filter_kode = $('#filter-kode').val()
-        var filter_nama = $('#filter-nama').val()
-        var filter_harga_min = $('#filter-harga-min').val()
-        var filter_harga_max = $('#filter-harga-max').val()
-        dataTableObj.clear().draw();
-
-        $.ajax({
-            url: '{{url("master-items/search")}}',
-            dataType: 'json',
-            tryCount: 0,
-            retryLimit: 3,
-            data: 'kode=' + filter_kode + '&nama=' + filter_nama + '&hargamin=' + filter_harga_min + '&hargamax=' + filter_harga_max,
-            success: function(results) {
-                var data = results.data
-
-                $.each(data, function(index, item) {
-                    array_temp = [];
-                    var harga_jual = item.harga_beli + item.harga_beli * item.laba / 100;
-                    harga_jual = Math.round(harga_jual)
-                    var kode = item.kode;
-
-                    var html = `<a href="{{url('master-items/view/')}}/` + kode + `" class="btn btn-primary">View</a>`
-
-                    $.each(item, function(obj_name, obj_value) {
-                        if (obj_name == 'laba') return false;
-                        array_temp.push(obj_value)
-                    })
-                    array_temp.push(harga_jual)
-                    array_temp.push(item.supplier)
-                    array_temp.push(html)
-
-
-                    dataTableObj.row.add(array_temp).draw(true);
-                });
-                $('#loading-filter').hide();
-            },
-            error: function(xhr, textStatus, errorThrown) {
-                this.tryCount++;
-                if (this.tryCount <= this.retryLimit) {
-                    $.ajax(this);
-                    return;
+            ajax: {
+                url: '{{ url("master-items/search") }}',
+                data: function (d) {
+                    $.extend(d, currentFilters());
                 }
-                alert('Terjadi kesalahan server, tidak dapat mengambil data')
-                $('#loading-filter').hide();
+            },
+            columns: [
+                { data: 'kode' },
+                { data: 'nama' },
+                { data: 'jenis' },
+                { data: 'harga_beli' },
+                { data: 'harga_jual' },
+                { data: 'supplier' },
+                { data: 'kategori', orderable: false, defaultContent: '-' },
+                {
+                    data: 'kode',
+                    orderable: false,
+                    searchable: false,
+                    render: function (kode) {
+                        return '<a href="{{ url("master-items/view") }}/' + kode + '" class="btn btn-primary">View</a>';
+                    }
+                }
+            ]
+        });
 
-                return;
-            }
-        })
-    }
+        $('.btn-get-data').on('click', function () {
+            table.ajax.reload();
+        });
+
+        $('.btn-reset-filter').on('click', function () {
+            $('#filter-kode, #filter-nama, #filter-harga-min, #filter-harga-max').val('');
+            $('#filter-kategori').val([]);
+            table.ajax.reload();
+        });
+
+        // Export Excel mengikuti filter yang sedang aktif.
+        $('#btn-export-excel').on('click', function (e) {
+            e.preventDefault();
+            var params = $.param(currentFilters());
+            window.location = '{{ url("master-items/export/excel") }}?' + params;
+        });
+    });
 </script>

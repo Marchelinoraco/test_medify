@@ -26,6 +26,20 @@
             </div>
         </div>
     </div>
+    <div class="row mt-2">
+        <div class="col-12">
+            <div class="form-group">
+                <label>Kategori <small class="text-muted">(boleh pilih lebih dari satu)</small></label>
+                <select class="form-control" id="filter-kategori" multiple size="4">
+                    @foreach($categories as $category)
+                        <option value="{{ $category->id }}">{{ $category->nama }}</option>
+                    @endforeach
+                </select>
+                <small class="text-muted">Tahan Ctrl (Windows) / Cmd (Mac) untuk memilih beberapa kategori.</small>
+            </div>
+        </div>
+    </div>
     <button class="btn btn-primary mt-1 btn-get-data">Filter</button>
+    <button class="btn btn-outline-secondary mt-1 btn-reset-filter">Reset</button>
     <span id="loading-filter" style="display: none;">Loading...</span>
 </div>

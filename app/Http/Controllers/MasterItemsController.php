@@ -2,114 +2,127 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\MasterItemsExcelExport;
+use App\Http\Requests\MasterItem\MasterItemRequest;
+use App\Models\Category;
 use App\Models\MasterItem;
+use App\Services\MasterItemService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class MasterItemsController extends Controller
 {
-    public function index()
+    public function __construct(private readonly MasterItemService $service)
     {
-        return view('master_items.index.index');
     }
 
-    public function search(Request $request)
+    public function index()
     {
-        $kode = $request->kode;
-        $nama = $request->nama;
-        $hargamin = $request->hargamin;
-        $hargamax = $request->hargamax;
-
-        $data_search = MasterItem::query();
-
-        if (!empty($kode)) $data_search = $data_search->where('kode', $kode);
-        if (!empty($nama)) $data_search = $data_search->where('nama', 'LIKE', '%' . $nama . '%');
-        if (!empty($hargamin)) $data_search = $data_search->where('harga_beli', '>=', $hargamin)->where('harga_beli', '<=', $hargamax);
-
-        $data_search = $data_search->select('kode', 'nama', 'jenis', 'harga_beli', 'laba', 'supplier')->orderBy('id')->get();
-
-
-        return json_encode([
-            'status' => 200,
-            'data' => $data_search
+        return view('master_items.index.index', [
+            'categories' => Category::orderBy('nama')->get(['id', 'nama']),
         ]);
     }
 
-    public function formView($method, $id = 0)
+    /**
+     * Endpoint server-side DataTables (filter kode, nama, harga min/max, kategori).
+     */
+    public function search(Request $request): JsonResponse
     {
-        if ($method == 'new') {
-            $item = [];
-        } else {
-            $item = MasterItem::find($id);
-        }
-        $data['item'] = $item;
-        $data['method'] = $method;
-        return view('master_items.form.index', $data);
+        return response()->json($this->service->datatable($request));
     }
 
-    public function singleView($kode)
+    /**
+     * Download seluruh Master Items (mengikuti filter aktif) sebagai Excel.
+     */
+    public function exportExcel(Request $request): BinaryFileResponse
     {
-        $data['data'] = MasterItem::where('kode', $kode)->first();
-        return view('master_items.single.index', $data);
-    }
+        $fileName = 'master-items-' . now()->format('Ymd-His') . '.xlsx';
+        $path = storage_path('app/tmp/' . $fileName);
 
-    public function formSubmit(Request $request, $method, $id = 0)
-    {
-        if ($method == 'new') {
-            $data_item = new MasterItem;
-            $kode = MasterItem::count('id');
-            $kode = $kode + 1;
-            $kode = str_pad($kode, 5, '0', STR_PAD_LEFT);
-            sleep(3);
-        } else {
-            $data_item = MasterItem::find($id);
-            $kode = $data_item->kode;
+        if (! is_dir(dirname($path))) {
+            mkdir(dirname($path), 0775, true);
         }
 
-        $data_item->nama = $request->nama;
-        $data_item->harga_beli = $request->harga_beli;
-        $data_item->laba = $request->laba;
-        $data_item->kode = $kode;
-        $data_item->supplier = $request->supplier;
-        $data_item->jenis = $request->jenis;
-        $data_item->save();
+        (new MasterItemsExcelExport($this->service->exportQuery($request)))->store($path);
 
-        return redirect('master-items');
+        return response()->download($path, $fileName)->deleteFileAfterSend();
     }
 
-    public function delete($id)
+    public function formView(string $method, int $id = 0)
     {
-        MasterItem::find($id)->delete();
-        return redirect('master-items');
+        $item = $method === 'new' ? null : $this->service->findById($id);
+        abort_if($method !== 'new' && ! $item, 404);
+
+        return view('master_items.form.index', [
+            'method'             => $method,
+            'item'               => $item,
+            'categories'         => Category::orderBy('nama')->get(['id', 'nama']),
+            'selectedCategories' => $item ? $item->categories->pluck('id')->all() : [],
+        ]);
     }
 
-    public function updateRandomData()
+    public function formSubmit(MasterItemRequest $request, string $method, int $id = 0)
+    {
+        $data = $request->validated();
+        $foto = $request->file('foto');
+
+        if ($method === 'new') {
+            $this->service->store($data, $foto);
+            $message = 'Master item berhasil ditambahkan.';
+        } else {
+            $this->service->update($id, $data, $foto);
+            $message = 'Master item berhasil diperbarui.';
+        }
+
+        return redirect('master-items')->with('success', $message);
+    }
+
+    public function singleView(string $kode)
+    {
+        $data = $this->service->findByKode($kode);
+        abort_if(! $data, 404);
+
+        return view('master_items.single.index', ['data' => $data]);
+    }
+
+    public function delete(int $id)
+    {
+        // Soft delete -> data tetap ada di database (keamanan/audit).
+        $this->service->delete($id);
+
+        return redirect('master-items')->with('success', 'Master item berhasil dihapus.');
+    }
+
+    /**
+     * Utility dev: mengisi data acak (dipertahankan dari versi awal).
+     */
+    public function updateRandomData(): JsonResponse
     {
         $data = MasterItem::get();
-        foreach($data as $item)
-        {
-            $kode = $item->id;
-            $kode = str_pad($kode, 5, '0', STR_PAD_LEFT);
-
-            $item->harga_beli = rand(100,1000000);
-            $item->laba = rand(10,99);
-            $item->kode = $kode;
+        foreach ($data as $item) {
+            $item->harga_beli = rand(100, 1000000);
+            $item->laba = rand(10, 99);
+            $item->kode = str_pad((string) $item->id, 5, '0', STR_PAD_LEFT);
             $item->supplier = $this->getRandomSupplier();
             $item->jenis = $this->getRandomJenis();
             $item->save();
         }
+
+        return response()->json(['status' => 200, 'data' => $data]);
     }
 
-    private function getRandomSupplier()
+    private function getRandomSupplier(): string
     {
-        $array = ['Tokopaedi','Bukulapuk','TokoBagas','E Commurz','Blublu'];
-        $random = rand(0,4);
-        return $array[$random];
+        $array = ['Tokopaedi', 'Bukulapuk', 'TokoBagas', 'E Commurz', 'Blublu'];
+
+        return $array[rand(0, 4)];
     }
 
-    private function getRandomJenis()
+    private function getRandomJenis(): string
     {
-        $array = ['Obat','Alkes','Matkes','Umum','ATK'];
-        $random = rand(0,4);
-        return $array[$random];
+        $array = ['Obat', 'Alkes', 'Matkes', 'Umum', 'ATK'];
+
+        return $array[rand(0, 4)];
     }
 }
